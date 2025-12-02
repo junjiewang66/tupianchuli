@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI 图像编辑 (Web版)</title>
+    <style>
+        body { font-family: 'Segoe UI', sans-serif; background-color: #f0f2f5; display: flex; justify-content: center; padding: 20px; }
+        .container { background: white; width: 800px; padding: 30px; border-radius: 12px; box-shadow: 0 4px 20px rgba(0,0,0,0.08); }
+        h1 { text-align: center; color: #333; margin-bottom: 25px; border-bottom: 2px solid #0066ff; padding-bottom: 15px; }
+        
+        .form-group { margin-bottom: 20px; }
+        label { display: block; font-weight: 600; margin-bottom: 8px; color: #444; }
+        input[type="text"], textarea, select { width: 100%; padding: 12px; border: 1px solid #ddd; border-radius: 6px; box-sizing: border-box; font-size: 14px; }
+        input[type="text"]:focus, textarea:focus { border-color: #0066ff; outline: none; }
+
+        button { width: 100%; padding: 14px; background-color: #0066ff; color: white; border: none; border-radius: 6px; font-size: 16px; font-weight: bold; cursor: pointer; transition: 0.2s; }
+        button:hover { background-color: #0052cc; }
+        button:disabled { background-color: #ccc; cursor: not-allowed; }
+
+        .preview-container { display: flex; gap: 10px; margin-top: 10px; flex-wrap: wrap; }
+        .preview-box { width: 100px; height: 100px; border: 2px dashed #ddd; border-radius: 6px; position: relative; display: flex; justify-content: center; align-items: center; background: #fafafa; overflow: hidden; }
+        .preview-box img { width: 100%; height: 100%; object-fit: cover; }
+        .preview-label { position: absolute; bottom: 0; width: 100%; background: rgba(0,0,0,0.6); color: white; font-size: 10px; text-align: center; }
+
+        .result-section { margin-top: 30px; border-top: 1px solid #eee; padding-top: 20px; }
+        .result-images { display: flex; flex-wrap: wrap; gap: 15px; justify-content: center; }
+        .result-images img { max-width: 100%; border-radius: 8px; box-shadow: 0 4px 10px rgba(0,0,0,0.15); border: 1px solid #eee; }
+        
+        .log-box { background: #2d2d2d; color: #00ff00; padding: 15px; border-radius: 6px; font-family: monospace; height: 120px; overflow-y: auto; margin-top: 20px; font-size: 12px; }
+        .tip { font-size: 12px; color: #666; margin-top: 5px; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>🎨 AI 图像编辑工具</h1>
+
+    <!-- API Key (留空，安全) -->
+    <div class="form-group">
+        <label>API Key (阿里云 DashScope):</label>
+        <input type="text" id="apiKey" value="" placeholder="请在此处粘贴您的 sk-xxxx 开头的 Key">
+        <div class="tip">🔒 Key 仅用于本次请求，不会被保存到服务器。</div>
+    </div>
+
+    <!-- 图片上传 -->
+    <div class="form-group">
+        <label>上传素材图片 (自动压缩，支持多图):</label>
+        <input type="file" id="fileInput" multiple accept="image/*">
+        <div class="tip">💡 提示：按住 Ctrl 可选多张。第一张为底图。</div>
+        <div class="preview-container" id="previewArea"></div>
+    </div>
+
+    <!-- 提示词 -->
+    <div class="form-group">
+        <label>编辑指令 (Prompt):</label>
+        <textarea id="prompt" rows="3" placeholder="例如：把图1的背景变成海滩，风格改为油画..."></textarea>
+    </div>
+
+    <!-- 参数 -->
+    <div class="form-group" style="display: flex; gap: 20px;">
+        <div style="flex:1">
+            <label>生成数量:</label>
+            <select id="count">
+                <option value="1">1 张</option>
+                <option value="2">2 张</option>
+                <option value="4">4 张</option>
+            </select>
+        </div>
+        <div style="flex:1; display:flex; align-items:center; padding-top:30px;">
+            <input type="checkbox" id="extend" checked style="width:auto; margin-right:8px;">
+            <label style="display:inline; font-weight:normal;">智能改写提示词</label>
+        </div>
+    </div>
+
+    <button id="submitBtn" onclick="startGeneration()">🚀 开始生成</button>
+
+    <div class="log-box" id="logArea">系统准备就绪...</div>
+
+    <div class="result-section">
+        <h3 style="text-align:center; color:#555;">生成结果</h3>
+        <div class="result-images" id="resultArea"></div>
+    </div>
+</div>
+
+<script>
+    let selectedImages = []; 
+
+    function log(msg) {
+        const area = document.getElementById('logArea');
+        area.innerHTML += `<div>[${new Date().toLocaleTimeString()}] ${msg}</div>`;
+        area.scrollTop = area.scrollHeight;
+    }
+
+    // 图片处理
+    document.getElementById('fileInput').addEventListener('change', async (e) => {
+        const files = Array.from(e.target.files).slice(0, 3);
+        const previewArea = document.getElementById('previewArea');
+        
+        selectedImages = [];
+        previewArea.innerHTML = '';
+
+        if (files.length === 0) return;
+
+        for (let i = 0; i < files.length; i++) {
+            const file = files[i];
+            const box = document.createElement('div');
+            box.className = 'preview-box';
+            box.innerHTML = `<div style="font-size:12px;color:#999;">处理中...</div>`;
+            previewArea.appendChild(box);
+
+            try {
+                // 压缩并转 Base64
+                const b64 = await compressImage(file);
+                selectedImages.push(b64);
+                
+                box.innerHTML = `<img src="${b64}"><div class="preview-label">图${i+1}</div>`;
+                log(`图片已加载: ${file.name} -> 图${i+1}`);
+            } catch (err) {
+                log(`❌ 图片错误: ${err}`);
+                box.innerHTML = 'Error';
+            }
+        }
+    });
+
+    // 智能压缩函数 (限制最大2048px，JPEG格式)
+    function compressImage(file) {
+        return new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.readAsDataURL(file);
+            reader.onload = (event) => {
+                const img = new Image();
+                img.src = event.target.result;
+                img.onload = () => {
+                    const canvas = document.createElement('canvas');
+                    let w = img.width;
+                    let h = img.height;
+                    const MAX = 2048; 
+                    
+                    if (w > MAX || h > MAX) {
+                        if (w > h) { h *= MAX / w; w = MAX; }
+                        else { w *= MAX / h; h = MAX; }
+                    }
+
+                    canvas.width = w;
+                    canvas.height = h;
+                    const ctx = canvas.getContext('2d');
+                    ctx.drawImage(img, 0, 0, w, h);
+                    
+                    // 压缩质量 0.85
+                    resolve(canvas.toDataURL('image/jpeg', 0.85));
+                };
+                img.onerror = reject;
+            };
+            reader.onerror = reject;
+        });
+    }
+
+    // 提交任务
+    async function startGeneration() {
+        const apiKey = document.getElementById('apiKey').value.trim();
+        const prompt = document.getElementById('prompt').value.trim();
+        const n = parseInt(document.getElementById('count').value);
+        const extend = document.getElementById('extend').checked;
+        const btn = document.getElementById('submitBtn');
+        const resArea = document.getElementById('resultArea');
+
+        if (!apiKey) return alert("请填写 API Key (网页刷新后需重新填写)");
+        if (selectedImages.length === 0) return alert("请至少上传一张图片");
+        if (!prompt) return alert("请输入编辑指令");
+
+        btn.disabled = true;
+        btn.innerText = "⏳ 正在连接服务器生成中...";
+        resArea.innerHTML = "";
+        log("🚀 正在发送请求...");
+
+        const contents = [];
+        selectedImages.forEach(img => contents.push({ "image": img }));
+        contents.push({ "text": prompt });
+
+        const payload = {
+            "model": "qwen-image-edit-plus",
+            "input": { "messages": [{ "role": "user", "content": contents }] },
+            "parameters": { "n": n, "prompt_extend": extend }
+        };
+
+        try {
+            // 请求同域下的 /proxy_request 接口
+            const response = await fetch('/proxy_request', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
+                body: JSON.stringify(payload)
+            });
+
+            const data = await response.json();
+
+            if (response.ok && data.output) {
+                log("✅ 生成成功！");
+                if (data.output.choices) {
+                    data.output.choices[0].message.content.forEach(item => {
+                        if (item.image) {
+                            const link = document.createElement('a');
+                            link.href = item.image;
+                            link.target = "_blank";
+                            link.title = "点击查看大图";
+                            
+                            const img = document.createElement('img');
+                            img.src = item.image;
+                            img.referrerPolicy = "no-referrer"; // 防止OSS拒绝
+                            
+                            link.appendChild(img);
+                            resArea.appendChild(link);
+                        }
+                    });
+                }
+            } else {
+                log("❌ 生成失败");
+                const errMsg = data.message || JSON.stringify(data);
+                resArea.innerHTML = `<div style="color:red;padding:10px;background:#ffebeb;border-radius:4px;">错误: ${errMsg}</div>`;
+            }
+        } catch (error) {
+            log("❌ 网络错误: " + error.message);
+            resArea.innerHTML = `<div style="color:red">请求超时或服务器未响应。如果是在 Render 上，可能服务器正在唤醒，请稍后再试。</div>`;
+        } finally {
+            btn.disabled = false;
+            btn.innerText = "🚀 开始生成";
+        }
+    }
+</script>
+
+</body>
+</html>
